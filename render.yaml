@@ -1,0 +1,10 @@
+# Blueprint Render, piano gratuito. Docker perche' serve ffmpeg.
+# I file caricati stanno sul disco temporaneo: spariscono a ogni riavvio.
+services:
+  - type: web
+    name: quadro
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /

@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quadro — sound design per il video</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,680&family=Outfit:wght@380;520;640&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="barra">
+      <div class="marca">
+        <span class="monogramma" aria-hidden="true">Q</span>
+        <div>
+          <strong>Quadro</strong>
+          <em>banco sonoro per l’immagine</em>
+        </div>
+      </div>
+      <p class="dedica">Per Pier Luigi Zanni</p>
+      <button type="button" id="nuovo" class="testo" hidden>Nuovo video</button>
+    </header>
+
+    <main id="vista-carica">
+      <section class="scheda">
+        <p class="occhiello">Pagina 1 · materiale</p>
+        <h1>Un video, poi il suono che gli sta addosso.</h1>
+        <p class="lede">Quadro legge i tagli e il movimento, dispone effetti in sincrono e scrive una musica strumentale. Tutto nasce in questo computer: nessuna chiave, nessun servizio esterno.</p>
+
+        <div id="zona" class="zona" tabindex="0">
+          <input id="file" type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm">
+          <p class="zona-titolo">Trascina un video oppure sceglilo</p>
+          <p class="zona-nota">MP4, MOV, WEBM · fino a 250 MB</p>
+        </div>
+
+        <figure id="blocco-anteprima" class="anteprima" hidden>
+          <video id="anteprima" controls playsinline></video>
+          <figcaption>
+            <span id="nome-file"></span>
+            <span id="meta-file"></span>
+          </figcaption>
+        </figure>
+
+        <div class="azioni">
+          <button type="button" id="genera" class="primario" disabled>Genera sound design e musica</button>
+          <button type="button" id="prova" class="secondario">Carica il video di prova</button>
+        </div>
+        <p id="stato-genera" class="stato" role="status"></p>
+        <p id="errore-carica" class="errore" role="alert"></p>
+
+        <ul class="promesse">
+          <li>I tagli di montaggio arrivano da ffmpeg. Luminosità e movimento si stimano sui fotogrammi.</li>
+          <li>Impatti, whoosh, ambienti e passi si agganciano a quei punti. L’audio originale resta una traccia a sé.</li>
+          <li>La musica, solo strumentale, prende il tempo dal ritmo dei tagli e la densità da luce e movimento.</li>
+        </ul>
+      </section>
+    </main>
+
+    <section id="vista-mixer" hidden>
+      <div class="banco-alto">
+        <div class="schermo">
+          <video id="video-mixer" playsinline muted></video>
+        </div>
+        <div class="trasporto">
+          <div class="trasporto-riga">
+            <button type="button" id="play" class="primario">Riproduci</button>
+            <button type="button" id="vai-inizio" class="secondario">Inizio</button>
+            <p class="orologio"><span id="tempo">0:00.0</span> <span>/</span> <span id="durata-label">0:00.0</span></p>
+          </div>
+          <div class="cursori">
+            <label>Zoom <input id="zoom" type="range" min="36" max="220" value="100"></label>
+            <label>Master <input id="master" type="range" min="0" max="1" step="0.01" value="0.9"> <span id="master-val">90</span></label>
+          </div>
+          <p class="suggerimento">Spazio riproduce. Trascina un clip per spostarlo, i bordi per accorciarlo. Canc elimina il clip selezionato.</p>
+        </div>
+        <div class="analisi">
+          <ul class="chip">
+            <li><span>Tagli</span><strong id="n-tagli">0</strong></li>
+            <li><span>Scene</span><strong id="n-scene">0</strong></li>
+            <li><span>BPM</span><strong id="n-bpm">0</strong></li>
+            <li><span>Umore</span><strong id="n-umore">—</strong></li>
+            <li><span>Energia</span><strong id="n-energia">0</strong></li>
+          </ul>
+          <p class="limite">Procedurale, in locale. Non riconosce oggetti: segue tagli, luminosità e movimento.</p>
+          <details>
+            <summary>Dettaglio della generazione</summary>
+            <p id="sintesi"></p>
+          </details>
+        </div>
+      </div>
+
+      <div class="banco-corpo">
+        <div class="col-nomi" id="col-nomi">
+          <div class="spazio-righello"></div>
+          <div id="lista-tracce"></div>
+        </div>
+        <div class="col-tempo" id="col-tempo">
+          <div class="nastro" id="nastro">
+            <div class="righello" id="righello"></div>
+            <div class="lane-wrap" id="lane-wrap">
+              <div id="corsie"></div>
+              <div class="testina" id="testina"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <footer class="export-bar">
+        <button type="button" id="exp-wav" class="primario">Esporta audio WAV</button>
+        <button type="button" id="exp-mp4" class="secondario">Esporta video MP4</button>
+        <p id="stato-export" class="stato" role="status"></p>
+      </footer>
+    </section>
+  </div>
+
+  <dialog id="dialogo">
+    <form id="form-sostituisci">
+      <h2>Sostituisci il suono</h2>
+      <p id="dialogo-clip"></p>
+      <label class="campo">Dalla libreria procedurale
+        <select id="scelta-libreria"></select>
+      </label>
+      <label class="campo">Oppure carica un file audio
+        <input id="file-suono" type="file" accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aiff,.aif">
+      </label>
+      <p id="errore-dialogo" class="errore" role="alert"></p>
+      <div class="riga-bottoni">
+        <button type="button" id="chiudi-dialogo" class="secondario">Annulla</button>
+        <button type="submit" class="primario">Sostituisci</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
