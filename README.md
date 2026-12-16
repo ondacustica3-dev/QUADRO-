@@ -50,7 +50,7 @@ La libreria del pulsante **Cambia** è lo stesso sintetizzatore, con durate fiss
 - La soglia di scena è 0.30: i tagli netti sì, le dissolvenze spesso no. Se i tagli sono più di 24 si tengono i più marcati.
 - Il movimento è una media sul fotogramma intero, non un tracciamento. La compressione video può sembrare movimento.
 - La musica è un abbozzo algoritmico, non una composizione. Niente voce. Niente automazione di volume nel tempo, né annulla.
-- Video fino a 15 minuti e 250 MB. Su un video lungo la sintesi ci mette di più, perché ogni ambiente dura quanto la sua scena.
+- Video fino a 15 minuti e 1 GB. Su un video lungo la sintesi ci mette di più, perché ogni ambiente dura quanto la sua scena.
 - L’export video copia il codec quando può (H.264 in MP4) e ricodifica in H.264 se la copia fallisce, per esempio con alcuni WebM. L’audio del file esportato è AAC. Il WAV del mix è PCM 44,1 kHz stereo.
 - Se il video non ha audio, la traccia originale è silenzio.
 

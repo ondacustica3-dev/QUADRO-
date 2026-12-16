@@ -14,7 +14,7 @@ const PUBLIC = path.join(ROOT, 'public');
 const DATI = path.join(ROOT, 'data');
 const LIBRERIA = path.join(DATI, 'libreria');
 const PORT = Number(process.env.PORT) || 4177;
-const MAX_VIDEO = 250 * 1024 * 1024;
+const MAX_VIDEO = 1024 * 1024 * 1024;
 const MAX_AUDIO = 40 * 1024 * 1024;
 
 const MIME = {
@@ -91,46 +91,33 @@ const server = http.createServer(async (req, res) => {
     console.error(err);
     if (res.headersSent) return;
     const status = err.status || 500;
+    if (status === 413) res.once('finish', () => req.destroy());
     json(res, status, { errore: (err.message || 'Errore imprevisto.').slice(0, 700) });
   }
 });
 
 async function daUpload(req) {
-  const body = await leggiCorpo(req, MAX_VIDEO);
-  const tipo = req.headers['content-type'] || '';
-  const boundary = confine(tipo);
-  if (!boundary) {
-    const e = new Error('Caricamento non valido.');
-    e.status = 400;
-    throw e;
-  }
-  const parti = partiMultipart(body, boundary);
-  const file = parti.find((p) => /filename="/i.test(p.headers) && /name="video"/i.test(p.headers));
-  if (!file || !file.body.length) {
-    const e = new Error('Manca il video.');
-    e.status = 400;
-    throw e;
-  }
-  const nome = headerVal(file.headers, 'filename') || 'video.mp4';
-  const ext = estensioneVideo(nome, file.headers);
   const id = crypto.randomBytes(6).toString('hex');
   const dir = path.join(DATI, id);
-  fs.mkdirSync(dir, { recursive: true });
-  const videoFile = `video${ext}`;
-  fs.writeFileSync(path.join(dir, videoFile), file.body);
+  let created = false;
   try {
-    const generato = await creaProgetto({ videoPath: path.join(dir, videoFile), dir });
+    const salvato = await leggiVideoSuDisco(req, (ext) => {
+      fs.mkdirSync(dir, { recursive: true });
+      created = true;
+      return path.join(dir, `video${ext}`);
+    });
+    const generato = await creaProgetto({ videoPath: salvato.videoPath, dir });
     const progetto = {
       id,
-      nomeVideo: path.basename(nome).slice(0, 180),
-      videoFile,
+      nomeVideo: path.basename(salvato.nome).slice(0, 180),
+      videoFile: salvato.videoFile,
       creato: new Date().toISOString(),
       ...generato,
     };
     salva(progetto);
     return progetto;
   } catch (err) {
-    fs.rmSync(dir, { recursive: true, force: true });
+    if (created) fs.rmSync(dir, { recursive: true, force: true });
     throw err;
   }
 }
@@ -369,9 +356,7 @@ function leggiCorpo(req, limit) {
     req.on('data', (c) => {
       size += c.length;
       if (size > limit) {
-        const e = new Error('File troppo grande (massimo 250 MB per il video).');
-        e.status = 413;
-        reject(e);
+        reject(erroreDimensione(limit));
         req.destroy();
         return;
       }
@@ -379,6 +364,230 @@ function leggiCorpo(req, limit) {
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
+  });
+}
+
+function erroreDimensione(limit) {
+  const testo = limit >= 1024 * 1024 * 1024
+    ? 'File troppo grande (massimo 1 GB per il video).'
+    : `File troppo grande (massimo ${Math.round(limit / (1024 * 1024))} MB).`;
+  const e = new Error(testo);
+  e.status = 413;
+  return e;
+}
+
+// Scrive la parte "video" su disco mentre arriva. In RAM resta solo una coda
+// lunga quanto il confine multipart, non il file intero.
+function leggiVideoSuDisco(req, percorsoPerEstensione) {
+  const dichiarato = Number(req.headers['content-length']);
+  if (Number.isFinite(dichiarato) && dichiarato > MAX_VIDEO) {
+    return Promise.reject(erroreDimensione(MAX_VIDEO));
+  }
+  const boundary = confine(req.headers['content-type'] || '');
+  if (!boundary) {
+    const e = new Error('Caricamento non valido.');
+    e.status = 400;
+    return Promise.reject(e);
+  }
+
+  const delim = Buffer.from(`--${boundary}`);
+  const fineHeader = Buffer.from('\r\n\r\n');
+  const fineHeaderLf = Buffer.from('\n\n');
+  const keep = delim.length + 8;
+  const limiteHeader = 16 * 1024;
+
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let pending = Buffer.alloc(0);
+    let phase = 'preamble';
+    let isVideo = false;
+    let fd = null;
+    let videoBytes = 0;
+    let risultato = null;
+    let videoChiuso = false;
+    let settled = false;
+
+    const chiudi = () => {
+      if (fd == null) return;
+      try { fs.closeSync(fd); } catch { /* già chiuso */ }
+      fd = null;
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      chiudi();
+      reject(err);
+    };
+
+    const ok = (value) => {
+      if (settled) return;
+      settled = true;
+      chiudi();
+      resolve(value);
+    };
+
+    const copia = (buf) => {
+      if (!buf.length) return Buffer.alloc(0);
+      const out = Buffer.allocUnsafe(buf.length);
+      buf.copy(out);
+      return out;
+    };
+
+    const scriviTutto = (buf) => {
+      if (!buf.length || !isVideo || fd == null) return;
+      let off = 0;
+      while (off < buf.length) {
+        const n = fs.writeSync(fd, buf, off, buf.length - off);
+        if (n <= 0) {
+          const e = new Error('Scrittura su disco interrotta.');
+          e.status = 500;
+          throw e;
+        }
+        off += n;
+      }
+      videoBytes += buf.length;
+    };
+
+    const apriVideo = (headers) => {
+      const nome = headerVal(headers, 'filename') || 'video.mp4';
+      const ext = estensioneVideo(nome, headers);
+      const videoPath = percorsoPerEstensione(ext);
+      fd = fs.openSync(videoPath, 'w');
+      risultato = { nome, ext, videoFile: `video${ext}`, videoPath };
+      isVideo = true;
+    };
+
+    // Dopo `--boundary`: `--` chiude il corpo, altrimenti iniziano gli header.
+    const dopoDelim = (rest) => {
+      if (rest.length < 2) return null;
+      if (rest[0] === 45 && rest[1] === 45) {
+        phase = 'epilogue';
+        return Buffer.alloc(0);
+      }
+      let skip = 0;
+      if (rest[0] === 13 && rest[1] === 10) skip = 2;
+      else if (rest[0] === 10) skip = 1;
+      phase = 'headers';
+      return rest.subarray(skip);
+    };
+
+    const processa = () => {
+      for (let giri = 0; giri < 10000 && !settled; giri++) {
+        if (phase === 'epilogue') {
+          pending = Buffer.alloc(0);
+          return;
+        }
+        if (phase === 'preamble' || phase === 'body') {
+          const at = pending.indexOf(delim);
+          if (at === -1) {
+            if (pending.length > keep) {
+              if (phase === 'body') scriviTutto(pending.subarray(0, pending.length - keep));
+              pending = copia(pending.subarray(pending.length - keep));
+            }
+            return;
+          }
+          if (phase === 'body') {
+            let bodyEnd = at;
+            if (at >= 2 && pending[at - 2] === 13 && pending[at - 1] === 10) bodyEnd = at - 2;
+            scriviTutto(pending.subarray(0, bodyEnd));
+            if (isVideo) videoChiuso = true;
+            isVideo = false;
+          }
+          const next = dopoDelim(pending.subarray(at + delim.length));
+          if (next == null) {
+            pending = copia(pending.subarray(at));
+            return;
+          }
+          pending = next.length ? copia(next) : Buffer.alloc(0);
+          continue;
+        }
+        const crlf = pending.indexOf(fineHeader);
+        const lf = pending.indexOf(fineHeaderLf);
+        let sepAt = -1;
+        let sepLen = 0;
+        if (crlf !== -1 && (lf === -1 || crlf < lf)) {
+          sepAt = crlf;
+          sepLen = 4;
+        } else if (lf !== -1) {
+          sepAt = lf;
+          sepLen = 2;
+        }
+        if (sepAt === -1) {
+          if (pending.length > limiteHeader) {
+            const e = new Error('Caricamento non valido.');
+            e.status = 400;
+            fail(e);
+          }
+          return;
+        }
+        const headers = pending.subarray(0, sepAt).toString('utf8');
+        const resto = pending.subarray(sepAt + sepLen);
+        isVideo = false;
+        if (risultato == null && /filename="/i.test(headers) && /name="video"/i.test(headers)) {
+          apriVideo(headers);
+        }
+        phase = 'body';
+        pending = resto.length ? copia(resto) : Buffer.alloc(0);
+      }
+      if (!settled) {
+        const e = new Error('Caricamento non valido.');
+        e.status = 400;
+        fail(e);
+      }
+    };
+
+    req.on('data', (chunk) => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > MAX_VIDEO) {
+        fail(erroreDimensione(MAX_VIDEO));
+        return;
+      }
+      if (phase === 'epilogue') return;
+      try {
+        let off = 0;
+        while (off < chunk.length && !settled && phase !== 'epilogue') {
+          const fine = Math.min(off + 65536, chunk.length);
+          const pezzo = chunk.subarray(off, fine);
+          pending = pending.length ? Buffer.concat([pending, pezzo]) : copia(pezzo);
+          off = fine;
+          processa();
+        }
+      } catch (err) {
+        fail(err);
+      }
+    });
+
+    req.on('end', () => {
+      if (settled) return;
+      try {
+        processa();
+      } catch (err) {
+        fail(err);
+        return;
+      }
+      if (settled) return;
+      if (!risultato || videoBytes === 0 || !videoChiuso) {
+        const e = new Error('Manca il video.');
+        e.status = 400;
+        fail(e);
+        return;
+      }
+      ok(risultato);
+    });
+
+    req.on('error', (err) => {
+      if (!settled) fail(err);
+    });
+
+    req.on('close', () => {
+      if (!settled && !req.complete) {
+        const e = new Error('Caricamento interrotto.');
+        e.status = 400;
+        fail(e);
+      }
+    });
   });
 }
 
